@@ -1,131 +1,161 @@
-export type Coin = 'BTC' | 'ETH' | 'USDT' | 'XRP';
+
+export type ScanCoin = 'BTC' | 'ETH' | 'USDT' | 'XRP';
 
 export type ScanResult = {
-  coin: Coin;
+  coin: ScanCoin;
   address: string;
   balance: string;
   network: string;
   explorer: string;
 };
 
-function validAddress(coin: Coin, address: string): boolean {
-  const value = address.trim();
+const ETHEREUM_RPC = 'https://ethereum-rpc.publicnode.com';
 
-  if (coin === 'BTC') {
-    return /^(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,62}$/.test(value);
-  }
+const USDT_CONTRACT =
+  '0xdAC17F958D2ee523a2206206994597C13D831ec7';
 
-  if (coin === 'ETH' || coin === 'USDT') {
-    return /^0x[a-fA-F0-9]{40}$/.test(value);
-  }
+function formatUnitsExact(value: bigint, decimals: number): string {
+  const base = 10n ** BigInt(decimals);
+  const whole = value / base;
+  const remainder = value % base;
 
-  if (coin === 'XRP') {
-    return /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(value);
-  }
+  const fraction = remainder
+    .toString()
+    .padStart(decimals, '0')
+    .replace(/0+$/, '');
 
-  return false;
+  return fraction ? `${whole.toString()}.${fraction}` : whole.toString();
 }
 
-export async function scanPublicAddress(
-  coin: Coin,
+function validateAddress(address: string, coin: ScanCoin): boolean {
+  const value = address.trim();
+
+  switch (coin) {
+    case 'BTC':
+      return /^(bc1[a-z0-9]{11,87}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/.test(
+        value,
+      );
+
+    case 'ETH':
+    case 'USDT':
+      return /^0x[a-fA-F0-9]{40}$/.test(value);
+
+    case 'XRP':
+      return /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(value);
+
+    default:
+      return false;
+  }
+}
+
+async function scanBitcoin(address: string): Promise<ScanResult> {
+  const response = await fetch(
+    `https://blockstream.info/api/address/${encodeURIComponent(address)}`,
+  );
+
+  if (!response.ok) {
+    throw new Error('Bitcoin network data is unavailable.');
+  }
+
+  const data = await response.json();
+
+  const confirmed =
+    (data.chain_stats.funded_txo_sum || 0) -
+    (data.chain_stats.spent_txo_sum || 0);
+
+  const unconfirmed =
+    (data.mempool_stats.funded_txo_sum || 0) -
+    (data.mempool_stats.spent_txo_sum || 0);
+
+  const satoshis = confirmed + unconfirmed;
+
+  return {
+    coin: 'BTC',
+    address,
+    balance: `${formatUnitsExact(BigInt(satoshis), 8)} BTC`,
+    network: 'Bitcoin mainnet',
+    explorer: `https://blockstream.info/address/${address}`,
+  };
+}
+
+async function scanEthereum(
   address: string,
+  coin: 'ETH' | 'USDT',
 ): Promise<ScanResult> {
-  const cleanAddress = address.trim();
-
-  if (!validAddress(coin, cleanAddress)) {
-    throw new Error('The address format does not look valid for this coin.');
-  }
-
-  if (coin === 'BTC') {
-    const response = await fetch(
-      `https://mempool.space/api/address/${cleanAddress}`,
-    );
-
-    if (!response.ok) {
-      throw new Error('Bitcoin network data is unavailable.');
-    }
-
-    const data = await response.json();
-
-    const funded =
-      data.chain_stats.funded_txo_sum +
-      data.mempool_stats.funded_txo_sum;
-
-    const spent =
-      data.chain_stats.spent_txo_sum +
-      data.mempool_stats.spent_txo_sum;
-
-    const satoshis = funded - spent;
-
-    return {
-      coin,
-      address: cleanAddress,
-      balance: (satoshis / 100000000).toFixed(8),
-      network: 'Bitcoin',
-      explorer: `https://mempool.space/address/${cleanAddress}`,
-    };
-  }
-
-  if (coin === 'ETH' || coin === 'USDT') {
-    const response = await fetch(
-      `https://ethereum-rpc.publicnode.com`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
+  const rpcRequest =
+    coin === 'ETH'
+      ? {
           jsonrpc: '2.0',
           id: 1,
           method: 'eth_getBalance',
-          params: [cleanAddress, 'latest'],
-        }),
-      },
-    );
+          params: [address, 'latest'],
+        }
+      : {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'eth_call',
+          params: [
+            {
+              to: USDT_CONTRACT,
+              data:
+                '0x70a08231' +
+                address.slice(2).toLowerCase().padStart(64, '0'),
+            },
+            'latest',
+          ],
+        };
 
-    if (!response.ok) {
-      throw new Error('Ethereum network data is unavailable.');
-    }
+  const response = await fetch(ETHEREUM_RPC, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(rpcRequest),
+  });
 
-    const data = await response.json();
-
-    if (data.error || !data.result) {
-      throw new Error('Could not read the Ethereum balance.');
-    }
-
-    const wei = BigInt(data.result);
-    const eth = Number(wei) / 1e18;
-
-    return {
-      coin,
-      address: cleanAddress,
-      balance:
-        coin === 'ETH'
-          ? eth.toFixed(8)
-          : 'Use the wallet screen for the Ethereum USDT balance',
-      network: 'Ethereum mainnet',
-      explorer: `https://etherscan.io/address/${cleanAddress}`,
-    };
+  if (!response.ok) {
+    throw new Error('Ethereum network data is unavailable.');
   }
 
-  const response = await fetch(
-    'https://xrplcluster.com/',
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        method: 'account_info',
-        params: [
-          {
-            account: cleanAddress,
-            ledger_index: 'validated',
-          },
-        ],
-      }),
+  const data = await response.json();
+
+  if (data.error || typeof data.result !== 'string') {
+    throw new Error('Could not read this Ethereum balance.');
+  }
+
+  const rawBalance = BigInt(data.result);
+
+  const balance =
+    coin === 'ETH'
+      ? `${formatUnitsExact(rawBalance, 18)} ETH`
+      : `${formatUnitsExact(rawBalance, 6)} USDT`;
+
+  return {
+    coin,
+    address,
+    balance,
+    network: 'Ethereum mainnet',
+    explorer: `https://etherscan.io/address/${address}`,
+  };
+}
+
+async function scanXRP(address: string): Promise<ScanResult> {
+  const response = await fetch('https://xrplcluster.com/', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
     },
-  );
+    body: JSON.stringify({
+      method: 'account_info',
+      params: [
+        {
+          account: address,
+          ledger_index: 'validated',
+          strict: true,
+        },
+      ],
+    }),
+  });
 
   if (!response.ok) {
     throw new Error('XRP network data is unavailable.');
@@ -135,25 +165,53 @@ export async function scanPublicAddress(
 
   if (data.result?.error === 'actNotFound') {
     return {
-      coin,
-      address: cleanAddress,
-      balance: '0 XRP',
+      coin: 'XRP',
+      address,
+      balance: '0 XRP (account not activated)',
       network: 'XRP Ledger',
-      explorer: `https://livenet.xrpl.org/accounts/${cleanAddress}`,
+      explorer: `https://xrpscan.com/account/${address}`,
     };
   }
 
-  if (!data.result?.account_data?.Balance) {
-    throw new Error('Could not read the XRP account balance.');
+  const drops = data.result?.account_data?.Balance;
+
+  if (drops === undefined) {
+    throw new Error('Could not read this XRP account.');
   }
 
-  const drops = Number(data.result.account_data.Balance);
+  const xrp = formatUnitsExact(BigInt(drops), 6);
 
   return {
-    coin,
-    address: cleanAddress,
-    balance: `${(drops / 1000000).toFixed(6)} XRP`,
+    coin: 'XRP',
+    address,
+    balance: `${xrp} XRP`,
     network: 'XRP Ledger',
-    explorer: `https://livenet.xrpl.org/accounts/${cleanAddress}`,
+    explorer: `https://xrpscan.com/account/${address}`,
   };
+}
+
+export async function scanPublicAddress(
+  address: string,
+  coin: ScanCoin,
+): Promise<ScanResult> {
+  const cleanAddress = address.trim();
+
+  if (!validateAddress(cleanAddress, coin)) {
+    throw new Error(`The ${coin} address format is invalid.`);
+  }
+
+  switch (coin) {
+    case 'BTC':
+      return scanBitcoin(cleanAddress);
+
+    case 'ETH':
+    case 'USDT':
+      return scanEthereum(cleanAddress, coin);
+
+    case 'XRP':
+      return scanXRP(cleanAddress);
+
+    default:
+      throw new Error('This cryptocurrency is not supported.');
+  }
 }
