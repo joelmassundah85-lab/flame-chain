@@ -1,3 +1,4 @@
+
 import React, { useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
@@ -22,6 +23,7 @@ function validAddress(asset: Asset, address: string) {
   const value = address.trim();
 
   if (asset === 'BTC') {
+    // Basic format check only. Full checksum validation is not implemented.
     return /^(bc1[ac-hj-np-z02-9]{11,71}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/.test(value);
   }
 
@@ -30,6 +32,26 @@ function validAddress(asset: Asset, address: string) {
   }
 
   return /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(value);
+}
+
+function formatUnits(
+  rawValue: string | number | bigint,
+  decimals: number,
+  places: number
+) {
+  const raw = BigInt(rawValue || 0);
+  const negative = raw < 0n;
+  const absolute = negative ? -raw : raw;
+  const divisor = 10n ** BigInt(decimals);
+  const whole = absolute / divisor;
+
+  const fraction = (absolute % divisor)
+    .toString()
+    .padStart(decimals, '0')
+    .slice(0, places)
+    .padEnd(places, '0');
+
+  return `${negative ? '-' : ''}${whole.toString()}.${fraction}`;
 }
 
 async function scanPublicAddress(
@@ -45,7 +67,7 @@ async function scanPublicAddress(
     );
 
     if (!response.ok) {
-      throw new Error('Bitcoin address lookup failed. Check the address.');
+      throw new Error('Bitcoin address lookup failed. Check the address or try again.');
     }
 
     const data = await response.json();
@@ -69,8 +91,8 @@ async function scanPublicAddress(
       address,
       balance: `${(confirmed / 1e8).toFixed(8)} BTC`,
       detail: `${txs.length} recent transactions returned. Unconfirmed balance: ${(pending / 1e8).toFixed(8)} BTC.`,
-      transactions: txs.slice(0, 5).map((tx: any) =>
-        `${String(tx.txid).slice(0, 18)}... • ${
+      transactions: (Array.isArray(txs) ? txs : []).slice(0, 5).map((tx: any) =>
+        `${String(tx.txid || 'Unknown').slice(0, 18)}... • ${
           tx.status?.confirmed ? 'Confirmed' : 'Unconfirmed'
         }`
       ),
@@ -86,12 +108,11 @@ async function scanPublicAddress(
       );
 
       if (!response.ok) {
-        throw new Error('Ethereum lookup failed.');
+        throw new Error('Ethereum lookup failed. Please try again.');
       }
 
       const data = await response.json();
-      const balance =
-        Number(BigInt(data.coin_balance || '0')) / 1e18;
+      const balance = formatUnits(data.coin_balance || '0', 18, 8);
 
       const txResponse = await fetch(
         `${base}/addresses/${encodeURIComponent(address)}/transactions`
@@ -101,13 +122,15 @@ async function scanPublicAddress(
         ? await txResponse.json()
         : { items: [] };
 
+      const items = Array.isArray(txData.items) ? txData.items : [];
+
       return {
         asset,
         address,
-        balance: `${balance.toFixed(8)} ETH`,
-        detail: `${(txData.items || []).length} recent transactions returned.`,
-        transactions: (txData.items || []).slice(0, 5).map((tx: any) =>
-          `${String(tx.hash).slice(0, 18)}... • ${tx.status || 'Recorded'}`
+        balance: `${balance} ETH`,
+        detail: `${items.length} recent transactions returned.`,
+        transactions: items.slice(0, 5).map((tx: any) =>
+          `${String(tx.hash || 'Unknown').slice(0, 18)}... • ${tx.status || 'Recorded'}`
         ),
       };
     }
@@ -117,26 +140,44 @@ async function scanPublicAddress(
     );
 
     if (!response.ok) {
-      throw new Error('USDT lookup failed.');
+      throw new Error('USDT lookup failed. Please try again.');
     }
 
     const tokens = await response.json();
 
-    const token = (tokens || []).find(
-      (item: any) =>
-        String(item.token?.address || '').toLowerCase() ===
-        USDT_ETH_CONTRACT
-    );
+    const token = (Array.isArray(tokens) ? tokens : []).find((item: any) => {
+      const contract = String(
+        item.token?.address_hash || item.token?.address || ''
+      ).toLowerCase();
 
-    const amount = token?.value
-      ? Number(BigInt(token.value)) / 1e6
-      : 0;
+      const symbol = String(item.token?.symbol || '').toUpperCase();
+
+      return contract === USDT_ETH_CONTRACT && symbol === 'USDT';
+    });
+
+    if (!token) {
+      return {
+        asset,
+        address,
+        balance: '0.00 USDT',
+        detail: 'No matching Ethereum USDT entry was returned. This does not prove the address has never held USDT.',
+        transactions: [],
+      };
+    }
+
+    const decimals = Number(token.token?.decimals ?? 6);
+
+    if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) {
+      throw new Error('The explorer returned invalid USDT decimal information.');
+    }
+
+    const amount = formatUnits(token.value || '0', decimals, 2);
 
     return {
       asset,
       address,
-      balance: `${amount.toFixed(2)} USDT`,
-      detail: 'Ethereum USDT (ERC-20) public balance. Other USDT networks are not included.',
+      balance: `${amount} USDT`,
+      detail: 'Ethereum USDT (ERC-20) public balance from Blockscout. Other USDT networks are not included.',
       transactions: [],
     };
   }
@@ -154,21 +195,30 @@ async function scanPublicAddress(
     }),
   });
 
-  const data = await response.json();
+  if (!response.ok) {
+    throw new Error('XRP Ledger service is unavailable. Please try again.');
+  }
 
-  if (!response.ok || data.result?.error) {
+  const data = await response.json();
+  const accountData = data?.result?.account_data;
+
+  if (
+    data?.result?.error ||
+    !accountData ||
+    accountData.Balance == null
+  ) {
     throw new Error(
-      'XRP Ledger did not return this account. Check the address.'
+      'XRP Ledger did not return an activated account. Check the address or try again.'
     );
   }
 
-  const drops = Number(data.result.account_data.Balance || 0);
+  const drops = BigInt(accountData.Balance);
 
   return {
     asset,
     address,
-    balance: `${(drops / 1e6).toFixed(6)} XRP`,
-    detail: `Validated XRP Ledger account. Sequence: ${data.result.account_data.Sequence}.`,
+    balance: `${formatUnits(drops, 6, 6)} XRP`,
+    detail: `Validated XRP Ledger account. Sequence: ${accountData.Sequence ?? 'Unavailable'}.`,
     transactions: [],
   };
 }
@@ -182,6 +232,8 @@ export default function App() {
   const [error, setError] = useState('');
 
   const runScan = async () => {
+    if (loading) return;
+
     Keyboard.dismiss();
     setError('');
     setResult(null);
@@ -317,7 +369,11 @@ export default function App() {
 
       <TextInput
         value={address}
-        onChangeText={setAddress}
+        onChangeText={(value) => {
+          setAddress(value);
+          setResult(null);
+          setError('');
+        }}
         placeholder={
           asset === 'BTC'
             ? 'Enter Bitcoin address'
@@ -587,4 +643,5 @@ const styles = StyleSheet.create({
   txText: { color: '#E0C2B1', fontSize: 12, marginTop: 8 },
   resultDisclaimer: { color: '#A88B7C', fontSize: 11, lineHeight: 17, marginTop: 18 },
 });
+
 
