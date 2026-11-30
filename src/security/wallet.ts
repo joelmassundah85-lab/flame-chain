@@ -1,51 +1,47 @@
-
 import * as SecureStore from 'expo-secure-store';
 import {
   Wallet,
   JsonRpcProvider,
-  Contract,
   formatEther,
-  formatUnits,
-  parseEther,
-  parseUnits,
+  Contract,
   isAddress,
 } from 'ethers';
 
-const provider = new JsonRpcProvider(
-  'https://ethereum-rpc.publicnode.com'
-);
+const MNEMONIC_KEY = 'flame_chain_wallet_phrase';
 
-const STORAGE_KEY = 'flame_chain_wallet_v1';
+const ETH_RPC = 'https://ethereum-rpc.publicnode.com';
 
-const USDT_ADDRESS =
-  '0xdAC17F958D2ee523a2206206994597C13D831ec7';
+const USDT_CONTRACT = '0xdAC17F958D2ee523a2206206994597C13D831ec7';
 
-const ABI = [
-  'function balanceOf(address) view returns (uint256)',
-  'function transfer(address,uint256) returns (bool)',
+const ERC20_ABI = [
+  'function balanceOf(address owner) view returns (uint256)',
   'function decimals() view returns (uint8)',
 ];
 
-export async function createWallet() {
-  const existing = await SecureStore.getItemAsync(STORAGE_KEY);
+const provider = new JsonRpcProvider(ETH_RPC);
 
-  if (existing) {
-    throw new Error('Wallet already exists.');
-  }
+export type WalletInfo = {
+  address: string;
+};
 
+export type WalletBalances = {
+  eth: string;
+  usdt: string;
+};
+
+export async function createWallet(): Promise<{
+  address: string;
+  recoveryPhrase: string;
+}> {
   const wallet = Wallet.createRandom();
 
-  if (!wallet.mnemonic?.phrase) {
-    throw new Error('Wallet generation failed.');
+  if (!wallet.mnemonic) {
+    throw new Error('Could not create a recovery phrase.');
   }
 
   await SecureStore.setItemAsync(
-    STORAGE_KEY,
+    MNEMONIC_KEY,
     wallet.mnemonic.phrase,
-    {
-      keychainAccessible:
-        SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-    }
   );
 
   return {
@@ -54,84 +50,73 @@ export async function createWallet() {
   };
 }
 
-export async function getWallet() {
-  const phrase = await SecureStore.getItemAsync(STORAGE_KEY);
+export async function importWallet(
+  recoveryPhrase: string,
+): Promise<WalletInfo> {
+  const phrase = recoveryPhrase.trim().toLowerCase();
 
-  if (!phrase) return null;
+  let wallet: Wallet;
 
-  return Wallet.fromPhrase(phrase).connect(provider);
-}
-
-export async function getBalances() {
-  const wallet = await getWallet();
-
-  if (!wallet) {
-    throw new Error('Create a wallet first.');
+  try {
+    wallet = Wallet.fromPhrase(phrase);
+  } catch {
+    throw new Error('Invalid recovery phrase. Check all 12 words.');
   }
 
-  const usdt = new Contract(
-    USDT_ADDRESS,
-    ABI,
-    provider
-  );
-
-  const [ethBalance, usdtBalance] = await Promise.all([
-    provider.getBalance(wallet.address),
-    usdt.balanceOf(wallet.address),
-  ]);
+  await SecureStore.setItemAsync(MNEMONIC_KEY, phrase);
 
   return {
     address: wallet.address,
-    ETH: formatEther(ethBalance),
-    USDT: formatUnits(usdtBalance, 6),
   };
 }
 
-export async function sendCrypto(
-  asset: 'ETH' | 'USDT',
-  recipient: string,
-  amount: string
-) {
-  const wallet = await getWallet();
+export async function getSavedWallet(): Promise<WalletInfo | null> {
+  const phrase = await SecureStore.getItemAsync(MNEMONIC_KEY);
 
-  if (!wallet) throw new Error('Wallet not found.');
-
-  if (!isAddress(recipient)) {
-    throw new Error('Invalid recipient address.');
+  if (!phrase) {
+    return null;
   }
 
-  if (!/^\d+(\.\d{1,6})?$/.test(amount) ||
-      Number(amount) <= 0) {
-    throw new Error('Invalid transfer amount.');
+  try {
+    const wallet = Wallet.fromPhrase(phrase);
+
+    return {
+      address: wallet.address,
+    };
+  } catch {
+    throw new Error('The saved wallet phrase could not be opened.');
+  }
+}
+
+export async function getWalletBalances(
+  address: string,
+): Promise<WalletBalances> {
+  if (!isAddress(address)) {
+    throw new Error('Invalid Ethereum wallet address.');
   }
 
-  if (asset === 'ETH') {
-    const tx = await wallet.sendTransaction({
-      to: recipient,
-      value: parseEther(amount),
-    });
-
-    await tx.wait(1);
-    return tx.hash;
-  }
-
-  const token = new Contract(
-    USDT_ADDRESS,
-    ABI,
-    wallet
+  const usdt = new Contract(
+    USDT_CONTRACT,
+    ERC20_ABI,
+    provider,
   );
 
-  const decimals = Number(await token.decimals());
+  const [ethBalance, usdtBalance, decimals] = await Promise.all([
+    provider.getBalance(address),
+    usdt.balanceOf(address),
+    usdt.decimals(),
+  ]);
 
-  if (decimals !== 6) {
-    throw new Error('Unexpected USDT decimals.');
-  }
+  return {
+    eth: formatEther(ethBalance),
+    usdt: (Number(usdtBalance) / 10 ** Number(decimals)).toFixed(6),
+  };
+}
 
-  const tx = await token.transfer(
-    recipient,
-    parseUnits(amount, decimals)
-  );
+export async function getWalletRecoveryPhrase(): Promise<string | null> {
+  return SecureStore.getItemAsync(MNEMONIC_KEY);
+}
 
-  await tx.wait(1);
-  return tx.hash;
+export async function deleteWalletFromThisDevice(): Promise<void> {
+  await SecureStore.deleteItemAsync(MNEMONIC_KEY);
 }
