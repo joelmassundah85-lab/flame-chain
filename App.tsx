@@ -1,9 +1,19 @@
-
+ 
 import React, { useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  StatusBar, SafeAreaView, TextInput, ActivityIndicator, Keyboard,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  StatusBar,
+  SafeAreaView,
+  TextInput,
+  ActivityIndicator,
+  Keyboard,
 } from 'react-native';
+
+import WalletScreen from './src/screens/WalletScreen';
 
 type Tab = 'Home' | 'Wallet' | 'Hunter' | 'Mining';
 type Asset = 'BTC' | 'ETH' | 'USDT' | 'XRP';
@@ -23,7 +33,6 @@ function validAddress(asset: Asset, address: string) {
   const value = address.trim();
 
   if (asset === 'BTC') {
-    // Basic format check only. Full checksum validation is not implemented.
     return /^(bc1[ac-hj-np-z02-9]{11,71}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/.test(value);
   }
 
@@ -40,25 +49,21 @@ function formatUnits(
   places: number
 ) {
   const raw = BigInt(rawValue || 0);
-  const negative = raw < 0n;
-  const absolute = negative ? -raw : raw;
   const divisor = 10n ** BigInt(decimals);
-  const whole = absolute / divisor;
-
-  const fraction = (absolute % divisor)
+  const whole = raw / divisor;
+  const fraction = (raw % divisor)
     .toString()
     .padStart(decimals, '0')
     .slice(0, places)
     .padEnd(places, '0');
 
-  return `${negative ? '-' : ''}${whole.toString()}.${fraction}`;
+  return `${whole}.${fraction}`;
 }
 
 async function scanPublicAddress(
   asset: Asset,
   address: string
 ): Promise<ScanResult> {
-
   if (asset === 'BTC') {
     const base = 'https://mempool.space/api';
 
@@ -67,7 +72,7 @@ async function scanPublicAddress(
     );
 
     if (!response.ok) {
-      throw new Error('Bitcoin address lookup failed. Check the address or try again.');
+      throw new Error('Bitcoin lookup failed. Check the address and try again.');
     }
 
     const data = await response.json();
@@ -90,12 +95,14 @@ async function scanPublicAddress(
       asset,
       address,
       balance: `${(confirmed / 1e8).toFixed(8)} BTC`,
-      detail: `${txs.length} recent transactions returned. Unconfirmed balance: ${(pending / 1e8).toFixed(8)} BTC.`,
-      transactions: (Array.isArray(txs) ? txs : []).slice(0, 5).map((tx: any) =>
-        `${String(tx.txid || 'Unknown').slice(0, 18)}... • ${
-          tx.status?.confirmed ? 'Confirmed' : 'Unconfirmed'
-        }`
-      ),
+      detail: `Unconfirmed balance: ${(pending / 1e8).toFixed(8)} BTC.`,
+      transactions: (Array.isArray(txs) ? txs : [])
+        .slice(0, 5)
+        .map((tx: any) =>
+          `${String(tx.txid || 'Unknown').slice(0, 18)}... • ${
+            tx.status?.confirmed ? 'Confirmed' : 'Unconfirmed'
+          }`
+        ),
     };
   }
 
@@ -108,11 +115,10 @@ async function scanPublicAddress(
       );
 
       if (!response.ok) {
-        throw new Error('Ethereum lookup failed. Please try again.');
+        throw new Error('Ethereum lookup failed.');
       }
 
       const data = await response.json();
-      const balance = formatUnits(data.coin_balance || '0', 18, 8);
 
       const txResponse = await fetch(
         `${base}/addresses/${encodeURIComponent(address)}/transactions`
@@ -122,12 +128,14 @@ async function scanPublicAddress(
         ? await txResponse.json()
         : { items: [] };
 
-      const items = Array.isArray(txData.items) ? txData.items : [];
+      const items = Array.isArray(txData.items)
+        ? txData.items
+        : [];
 
       return {
         asset,
         address,
-        balance: `${balance} ETH`,
+        balance: `${formatUnits(data.coin_balance || '0', 18, 8)} ETH`,
         detail: `${items.length} recent transactions returned.`,
         transactions: items.slice(0, 5).map((tx: any) =>
           `${String(tx.hash || 'Unknown').slice(0, 18)}... • ${tx.status || 'Recorded'}`
@@ -140,27 +148,30 @@ async function scanPublicAddress(
     );
 
     if (!response.ok) {
-      throw new Error('USDT lookup failed. Please try again.');
+      throw new Error('USDT lookup failed.');
     }
 
     const tokens = await response.json();
 
-    const token = (Array.isArray(tokens) ? tokens : []).find((item: any) => {
-      const contract = String(
-        item.token?.address_hash || item.token?.address || ''
-      ).toLowerCase();
+    const token = (Array.isArray(tokens) ? tokens : []).find(
+      (item: any) => {
+        const contract = String(
+          item.token?.address_hash || item.token?.address || ''
+        ).toLowerCase();
 
-      const symbol = String(item.token?.symbol || '').toUpperCase();
-
-      return contract === USDT_ETH_CONTRACT && symbol === 'USDT';
-    });
+        return (
+          contract === USDT_ETH_CONTRACT &&
+          String(item.token?.symbol || '').toUpperCase() === 'USDT'
+        );
+      }
+    );
 
     if (!token) {
       return {
         asset,
         address,
         balance: '0.00 USDT',
-        detail: 'No matching Ethereum USDT entry was returned. This does not prove the address has never held USDT.',
+        detail: 'No matching Ethereum USDT entry was returned.',
         transactions: [],
       };
     }
@@ -168,16 +179,14 @@ async function scanPublicAddress(
     const decimals = Number(token.token?.decimals ?? 6);
 
     if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) {
-      throw new Error('The explorer returned invalid USDT decimal information.');
+      throw new Error('Invalid token decimal information.');
     }
-
-    const amount = formatUnits(token.value || '0', decimals, 2);
 
     return {
       asset,
       address,
-      balance: `${amount} USDT`,
-      detail: 'Ethereum USDT (ERC-20) public balance from Blockscout. Other USDT networks are not included.',
+      balance: `${formatUnits(token.value || '0', decimals, 2)} USDT`,
+      detail: 'Ethereum USDT (ERC-20) public balance.',
       transactions: [],
     };
   }
@@ -196,31 +205,43 @@ async function scanPublicAddress(
   });
 
   if (!response.ok) {
-    throw new Error('XRP Ledger service is unavailable. Please try again.');
+    throw new Error('XRP Ledger service is unavailable.');
   }
 
   const data = await response.json();
   const accountData = data?.result?.account_data;
 
-  if (
-    data?.result?.error ||
-    !accountData ||
-    accountData.Balance == null
-  ) {
-    throw new Error(
-      'XRP Ledger did not return an activated account. Check the address or try again.'
-    );
+  if (!accountData || accountData.Balance == null) {
+    throw new Error('No activated XRP account was returned.');
   }
-
-  const drops = BigInt(accountData.Balance);
 
   return {
     asset,
     address,
-    balance: `${formatUnits(drops, 6, 6)} XRP`,
-    detail: `Validated XRP Ledger account. Sequence: ${accountData.Sequence ?? 'Unavailable'}.`,
+    balance: `${formatUnits(accountData.Balance, 6, 6)} XRP`,
+    detail: `Validated XRP account. Sequence: ${accountData.Sequence ?? 'Unavailable'}.`,
     transactions: [],
   };
+}
+
+function InfoCard({
+  icon,
+  title,
+  description,
+}: {
+  icon: string;
+  title: string;
+  description: string;
+}) {
+  return (
+    <View style={styles.infoCard}>
+      <Text style={styles.infoIcon}>{icon}</Text>
+      <View style={styles.infoText}>
+        <Text style={styles.infoTitle}>{title}</Text>
+        <Text style={styles.infoDescription}>{description}</Text>
+      </View>
+    </View>
+  );
 }
 
 export default function App() {
@@ -249,7 +270,7 @@ export default function App() {
       const data = await scanPublicAddress(asset, address.trim());
       setResult(data);
     } catch (e: any) {
-      setError(e?.message || 'Public explorer unavailable. Try again.');
+      setError(e?.message || 'Explorer unavailable. Try again.');
     } finally {
       setLoading(false);
     }
@@ -262,10 +283,10 @@ export default function App() {
       <Text style={styles.subtitle}>Your multi-coin wallet platform</Text>
 
       <View style={styles.balanceCard}>
-        <Text style={styles.cardLabel}>VERIFIED ASSETS</Text>
+        <Text style={styles.cardLabel}>WALLET STATUS</Text>
         <Text style={styles.balance}>Not connected</Text>
         <Text style={styles.coin}>
-          No live wallet balance is available yet.
+          Open Wallet to create or manage your wallet.
         </Text>
       </View>
 
@@ -276,49 +297,31 @@ export default function App() {
         </Text>
       </View>
 
-      <Text style={styles.sectionTitle}>Your dashboard</Text>
+      <Text style={styles.sectionTitle}>Dashboard</Text>
 
-      <InfoCard icon="🔐" title="Wallet security"
-        description="Secure wallet creation is not yet enabled." />
+      <InfoCard
+        icon="🔐"
+        title="Wallet security"
+        description="Create and manage your wallet."
+      />
 
-      <InfoCard icon="🌍" title="Multi-coin support"
-        description="BTC, ETH, USDT and XRP public address lookups are available in Wallet Hunter." />
+      <InfoCard
+        icon="🌍"
+        title="Multi-coin support"
+        description="BTC, ETH, USDT and XRP public address scanning."
+      />
 
-      <InfoCard icon="🔎" title="Wallet Hunter"
-        description="Check publicly visible blockchain information." />
+      <InfoCard
+        icon="🔎"
+        title="Wallet Hunter"
+        description="Inspect publicly visible blockchain information only."
+      />
 
-      <InfoCard icon="⛏️" title="Real mining only"
-        description="Only independently verifiable rewards may be displayed." />
-    </ScrollView>
-  );
-
-  const renderWallet = () => (
-    <ScrollView contentContainerStyle={styles.content}>
-      <Text style={styles.screenTitle}>My Wallet</Text>
-      <Text style={styles.subtitle}>Manage your digital assets</Text>
-
-      <View style={styles.balanceCard}>
-        <Text style={styles.cardLabel}>WALLET STATUS</Text>
-        <Text style={styles.balance}>Not connected</Text>
-        <Text style={styles.coin}>
-          No wallet address or balance is being assumed.
-        </Text>
-      </View>
-
-      <Text style={styles.sectionTitle}>Wallet features</Text>
-
-      <InfoCard icon="💰" title="Multi-coin wallet"
-        description="Bitcoin, Ethereum, USDT and XRP wallet connections are planned." />
-
-      <InfoCard icon="📥" title="Receive crypto"
-        description="Receiving addresses will appear after secure wallet creation." />
-
-      <InfoCard icon="💸" title="Send crypto"
-        description="Transfers remain disabled until secure transaction signing is implemented." />
-
-      <Text style={styles.noticeText}>
-        Never share your recovery phrase or private keys with anyone.
-      </Text>
+      <InfoCard
+        icon="⛏️"
+        title="Real mining only"
+        description="No simulated coins or fake earnings."
+      />
     </ScrollView>
   );
 
@@ -333,9 +336,8 @@ export default function App() {
       <View style={styles.noticeCard}>
         <Text style={styles.noticeTitle}>Public information only</Text>
         <Text style={styles.noticeText}>
-          This scanner checks public blockchain information. It cannot find
-          private keys, reveal recovery phrases, identify an owner or give
-          access to funds.
+          This scanner cannot crack wallets, find private keys,
+          reveal recovery phrases or access anyone's funds.
         </Text>
       </View>
 
@@ -369,7 +371,7 @@ export default function App() {
 
       <TextInput
         value={address}
-        onChangeText={(value) => {
+        onChangeText={value => {
           setAddress(value);
           setResult(null);
           setError('');
@@ -392,9 +394,11 @@ export default function App() {
         disabled={loading}
         style={[styles.scanButton, loading && styles.scanDisabled]}
       >
-        {loading
-          ? <ActivityIndicator color="#FFFFFF" />
-          : <Text style={styles.scanButtonText}>SCAN PUBLIC ADDRESS</Text>}
+        {loading ? (
+          <ActivityIndicator color="#FFFFFF" />
+        ) : (
+          <Text style={styles.scanButtonText}>SCAN PUBLIC ADDRESS</Text>
+        )}
       </TouchableOpacity>
 
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -402,7 +406,7 @@ export default function App() {
       {result ? (
         <View style={styles.resultCard}>
           <Text style={styles.cardLabel}>
-            PUBLIC EXPLORER RESULT • {result.asset}
+            PUBLIC RESULT • {result.asset}
           </Text>
 
           <Text style={styles.resultBalance}>{result.balance}</Text>
@@ -413,14 +417,9 @@ export default function App() {
             {result.address}
           </Text>
 
-          {result.transactions.length > 0 ? (
-            <>
-              <Text style={styles.fieldLabel}>RECENT TRANSACTIONS</Text>
-              {result.transactions.map((tx, index) => (
-                <Text key={index} style={styles.txText}>{tx}</Text>
-              ))}
-            </>
-          ) : null}
+          {result.transactions.map((tx, index) => (
+            <Text key={index} style={styles.txText}>{tx}</Text>
+          ))}
 
           <Text style={styles.resultDisclaimer}>
             Explorer information may be delayed or incomplete.
@@ -430,8 +429,7 @@ export default function App() {
       ) : null}
 
       <Text style={styles.noticeText}>
-        USDT lookup currently covers Ethereum ERC-20 only.
-        Other USDT networks are not included in this version.
+        USDT scanning currently covers Ethereum ERC-20 only.
       </Text>
     </ScrollView>
   );
@@ -447,7 +445,9 @@ export default function App() {
         <Text style={styles.miningMessage}>
           No real mining service is connected.
         </Text>
+
         <View style={styles.divider} />
+
         <Text style={styles.cardLabel}>VERIFIED REWARDS</Text>
         <Text style={styles.balance}>Unavailable</Text>
         <Text style={styles.coin}>
@@ -458,8 +458,7 @@ export default function App() {
       <View style={styles.noticeCard}>
         <Text style={styles.noticeTitle}>Mining is disabled</Text>
         <Text style={styles.noticeText}>
-          Mining remains unavailable until a genuine mining pool or verified
-          provider is integrated.
+          A genuine mining provider must be integrated before mining can begin.
         </Text>
       </View>
     </ScrollView>
@@ -483,7 +482,7 @@ export default function App() {
 
         <View style={styles.body}>
           {activeTab === 'Home' && renderHome()}
-          {activeTab === 'Wallet' && renderWallet()}
+          {activeTab === 'Wallet' && <WalletScreen />}
           {activeTab === 'Hunter' && renderHunter()}
           {activeTab === 'Mining' && renderMining()}
         </View>
@@ -503,6 +502,7 @@ export default function App() {
                  tab === 'Wallet' ? '▣' :
                  tab === 'Hunter' ? '🔎' : '🔥'}
               </Text>
+
               <Text style={[
                 styles.navText,
                 activeTab === tab && styles.activeNavText,
@@ -517,37 +517,27 @@ export default function App() {
   );
 }
 
-function InfoCard({
-  icon, title, description,
-}: {
-  icon: string;
-  title: string;
-  description: string;
-}) {
-  return (
-    <View style={styles.infoCard}>
-      <Text style={styles.infoIcon}>{icon}</Text>
-      <View style={styles.infoText}>
-        <Text style={styles.infoTitle}>{title}</Text>
-        <Text style={styles.infoDescription}>{description}</Text>
-      </View>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#100805' },
   container: { flex: 1, backgroundColor: '#100805' },
   header: {
-    flexDirection: 'row', justifyContent: 'space-between',
-    alignItems: 'center', paddingHorizontal: 20, paddingVertical: 18,
-    borderBottomWidth: 1, borderBottomColor: '#392017',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 18,
+    borderBottomWidth: 1,
+    borderBottomColor: '#392017',
   },
   headerLogo: { color: '#FF6A00', fontSize: 20, fontWeight: 'bold' },
   headerSubtitle: { color: '#A88B7C', fontSize: 12, marginTop: 4 },
   statusBadge: {
-    backgroundColor: '#301507', borderColor: '#FF6A00',
-    borderWidth: 1, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 7,
+    backgroundColor: '#301507',
+    borderColor: '#FF6A00',
+    borderWidth: 1,
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
   },
   statusBadgeText: { color: '#FF8C32', fontSize: 10, fontWeight: 'bold' },
   body: { flex: 1 },
@@ -557,85 +547,107 @@ const styles = StyleSheet.create({
   subtitle: { color: '#A88B7C', fontSize: 14, marginTop: 6, marginBottom: 22 },
   screenTitle: { color: '#FFFFFF', fontSize: 27, fontWeight: 'bold' },
   balanceCard: {
-    backgroundColor: '#261209', borderColor: '#66300F',
-    borderWidth: 1, borderRadius: 22, padding: 22, marginTop: 22,
+    backgroundColor: '#261209',
+    borderColor: '#66300F',
+    borderWidth: 1,
+    borderRadius: 22,
+    padding: 22,
+    marginTop: 22,
   },
   cardLabel: { color: '#B99A88', fontSize: 12, letterSpacing: 1.2 },
   balance: { color: '#FFFFFF', fontSize: 27, fontWeight: 'bold', marginTop: 10 },
   coin: { color: '#FF7A1A', fontSize: 13, marginTop: 8, lineHeight: 20 },
   sectionTitle: {
-    color: '#FFFFFF', fontSize: 19, fontWeight: 'bold',
-    marginTop: 28, marginBottom: 14,
+    color: '#FFFFFF',
+    fontSize: 19,
+    fontWeight: 'bold',
+    marginTop: 28,
+    marginBottom: 14,
   },
   infoCard: {
-    flexDirection: 'row', alignItems: 'center', backgroundColor: '#1C100B',
-    borderColor: '#392017', borderWidth: 1, borderRadius: 15,
-    padding: 16, marginBottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1C100B',
+    borderColor: '#392017',
+    borderWidth: 1,
+    borderRadius: 15,
+    padding: 16,
+    marginBottom: 12,
   },
   infoIcon: { fontSize: 25, marginRight: 14 },
   infoText: { flex: 1 },
   infoTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: 'bold' },
-  infoDescription: {
-    color: '#A88B7C', fontSize: 12, marginTop: 5, lineHeight: 18,
-  },
+  infoDescription: { color: '#A88B7C', fontSize: 12, marginTop: 5, lineHeight: 18 },
   noticeCard: {
-    backgroundColor: '#301507', borderColor: '#9A4818',
-    borderWidth: 1, borderRadius: 15, padding: 17, marginTop: 18,
+    backgroundColor: '#301507',
+    borderColor: '#9A4818',
+    borderWidth: 1,
+    borderRadius: 15,
+    padding: 17,
+    marginTop: 18,
   },
-  noticeTitle: {
-    color: '#FF9A45', fontSize: 15, fontWeight: 'bold', marginBottom: 8,
-  },
+  noticeTitle: { color: '#FF9A45', fontSize: 15, fontWeight: 'bold', marginBottom: 8 },
   noticeText: { color: '#E0C2B1', fontSize: 13, lineHeight: 21, marginTop: 10 },
   miningCard: {
-    backgroundColor: '#261209', borderColor: '#66300F', borderWidth: 1,
-    borderRadius: 22, padding: 25, alignItems: 'center', marginTop: 10,
+    backgroundColor: '#261209',
+    borderColor: '#66300F',
+    borderWidth: 1,
+    borderRadius: 22,
+    padding: 25,
+    alignItems: 'center',
+    marginTop: 10,
   },
   fireIcon: { fontSize: 65, marginBottom: 15 },
   miningStatus: { color: '#FF8C32', fontSize: 14, fontWeight: 'bold', letterSpacing: 2 },
   miningMessage: { color: '#FFFFFF', fontSize: 14, textAlign: 'center', marginTop: 15 },
-  divider: {
-    height: 1, alignSelf: 'stretch', backgroundColor: '#59301E', marginVertical: 20,
-  },
+  divider: { height: 1, alignSelf: 'stretch', backgroundColor: '#59301E', marginVertical: 20 },
   bottomNav: {
-    flexDirection: 'row', backgroundColor: '#160B06',
-    borderTopWidth: 1, borderTopColor: '#392017',
-    paddingTop: 8, paddingBottom: 10,
+    flexDirection: 'row',
+    backgroundColor: '#160B06',
+    borderTopWidth: 1,
+    borderTopColor: '#392017',
+    paddingTop: 8,
+    paddingBottom: 10,
   },
-  navItem: {
-    flex: 1, alignItems: 'center', paddingVertical: 7,
-    marginHorizontal: 2, borderRadius: 12,
-  },
+  navItem: { flex: 1, alignItems: 'center', paddingVertical: 7, marginHorizontal: 2, borderRadius: 12 },
   activeNav: { backgroundColor: '#3A1A0A' },
   navIcon: { color: '#A88B7C', fontSize: 21 },
   navText: { color: '#A88B7C', fontSize: 10, marginTop: 3 },
   activeNavText: { color: '#FF8C32', fontWeight: 'bold' },
   assetRow: { flexDirection: 'row', gap: 8 },
   assetButton: {
-    flex: 1, borderWidth: 1, borderColor: '#66300F',
-    borderRadius: 10, paddingVertical: 12, alignItems: 'center',
+    flex: 1,
+    borderWidth: 1,
+    borderColor: '#66300F',
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
     backgroundColor: '#1C100B',
   },
   assetSelected: { backgroundColor: '#7A3008', borderColor: '#FF8C32' },
   assetText: { color: '#C7A897', fontWeight: 'bold', fontSize: 13 },
   assetTextSelected: { color: '#FFFFFF' },
-  fieldLabel: {
-    color: '#B99A88', fontSize: 11, letterSpacing: 1.1,
-    marginTop: 22, marginBottom: 9,
-  },
+  fieldLabel: { color: '#B99A88', fontSize: 11, letterSpacing: 1.1, marginTop: 22, marginBottom: 9 },
   addressInput: {
-    borderWidth: 1, borderColor: '#66300F', borderRadius: 12,
-    padding: 15, color: '#FFFFFF', backgroundColor: '#1C100B', fontSize: 14,
+    borderWidth: 1,
+    borderColor: '#66300F',
+    borderRadius: 12,
+    padding: 15,
+    color: '#FFFFFF',
+    backgroundColor: '#1C100B',
+    fontSize: 14,
   },
-  scanButton: {
-    backgroundColor: '#E85B08', borderRadius: 12,
-    padding: 16, alignItems: 'center', marginTop: 14,
-  },
+  scanButton: { backgroundColor: '#E85B08', borderRadius: 12, padding: 16, alignItems: 'center', marginTop: 14 },
   scanDisabled: { opacity: 0.6 },
   scanButtonText: { color: '#FFFFFF', fontWeight: 'bold', letterSpacing: 0.8 },
   errorText: { color: '#FF8B80', marginTop: 14, lineHeight: 20 },
   resultCard: {
-    backgroundColor: '#261209', borderColor: '#9A4818',
-    borderWidth: 1, borderRadius: 18, padding: 18, marginTop: 22,
+    backgroundColor: '#261209',
+    borderColor: '#9A4818',
+    borderWidth: 1,
+    borderRadius: 18,
+    padding: 18,
+    marginTop: 22,
   },
   resultBalance: { color: '#FFFFFF', fontSize: 28, fontWeight: 'bold', marginTop: 14 },
   resultDetail: { color: '#E0C2B1', fontSize: 13, lineHeight: 20, marginTop: 8 },
@@ -643,5 +655,3 @@ const styles = StyleSheet.create({
   txText: { color: '#E0C2B1', fontSize: 12, marginTop: 8 },
   resultDisclaimer: { color: '#A88B7C', fontSize: 11, lineHeight: 17, marginTop: 18 },
 });
-
-
