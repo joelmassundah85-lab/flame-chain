@@ -1,35 +1,33 @@
 import React, { useEffect, useState } from 'react';
 import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  ScrollView,
   ActivityIndicator,
   Alert,
-  Clipboard,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 
 import {
   createWallet,
-  importWallet,
-  getSavedWallet,
+  getWallet,
   getWalletBalances,
+  FlameWallet,
   WalletBalances,
 } from '../security/wallet';
 
 export default function WalletScreen() {
-  const [address, setAddress] = useState('');
-  const [phrase, setPhrase] = useState('');
-  const [recoveryPhrase, setRecoveryPhrase] = useState('');
-  const [showPhrase, setShowPhrase] = useState(false);
+  const [wallet, setWallet] = useState<FlameWallet | null>(null);
   const [balances, setBalances] = useState<WalletBalances>({
     eth: '0',
     usdt: '0',
   });
+
   const [loading, setLoading] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
+  const [showPhrase, setShowPhrase] = useState(false);
+  const [loadingBalances, setLoadingBalances] = useState(false);
 
   useEffect(() => {
     loadExistingWallet();
@@ -37,233 +35,201 @@ export default function WalletScreen() {
 
   async function loadExistingWallet() {
     try {
-      const saved = await getSavedWallet();
+      setLoading(true);
+      const savedWallet = await getWallet();
 
-      if (saved) {
-        setAddress(saved.address);
-        await refreshBalances(saved.address);
+      if (savedWallet) {
+        setWallet(savedWallet);
+        await refreshBalances(savedWallet.address);
       }
     } catch (error) {
-      Alert.alert('Wallet error', 'Could not load the saved wallet.');
+      Alert.alert(
+        'Wallet error',
+        error instanceof Error ? error.message : 'Could not load wallet.',
+      );
+    } finally {
+      setLoading(false);
     }
   }
 
   async function handleCreateWallet() {
-    try {
-      setLoading(true);
-
-      const wallet = await createWallet();
-
-      setAddress(wallet.address);
-      setRecoveryPhrase(wallet.recoveryPhrase);
-      setShowPhrase(true);
-
-      setBalances({
-        eth: '0',
-        usdt: '0',
-      });
-
-      Alert.alert(
-        'Wallet created',
-        'Write down your recovery phrase and keep it somewhere private and safe.',
-      );
-    } catch (error) {
-      Alert.alert('Error', 'Wallet creation failed.');
-    } finally {
-      setLoading(false);
-    }
+    Alert.alert(
+      'Create FLAME CHAIN wallet',
+      'A new Ethereum wallet and recovery phrase will be created on this device. Keep the phrase private and write it down safely.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Create wallet',
+          onPress: async () => {
+            try {
+              setLoading(true);
+              const newWallet = await createWallet();
+              setWallet(newWallet);
+              setShowPhrase(true);
+              await refreshBalances(newWallet.address);
+            } catch (error) {
+              Alert.alert(
+                'Could not create wallet',
+                error instanceof Error
+                  ? error.message
+                  : 'Please try again.',
+              );
+            } finally {
+              setLoading(false);
+            }
+          },
+        },
+      ],
+    );
   }
 
-  async function handleImportWallet() {
-    if (!phrase.trim()) {
-      Alert.alert('Missing phrase', 'Enter your recovery phrase.');
-      return;
-    }
-
+  async function refreshBalances(address: string) {
     try {
-      setLoading(true);
-
-      const wallet = await importWallet(phrase);
-
-      setAddress(wallet.address);
-      setPhrase('');
-      setRecoveryPhrase('');
-      setShowPhrase(false);
-
-      await refreshBalances(wallet.address);
-
-      Alert.alert('Wallet restored', 'Your wallet has been restored.');
-    } catch (error) {
-      Alert.alert(
-        'Import failed',
-        error instanceof Error ? error.message : 'Could not restore wallet.',
-      );
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function refreshBalances(walletAddress: string) {
-    try {
-      setRefreshing(true);
-
-      const result = await getWalletBalances(walletAddress);
-
+      setLoadingBalances(true);
+      const result = await getWalletBalances(address);
       setBalances(result);
     } catch (error) {
       Alert.alert(
         'Balance unavailable',
-        'Could not retrieve balances. Check your internet connection and try again.',
+        error instanceof Error
+          ? error.message
+          : 'Could not retrieve balances. Check your internet connection.',
       );
     } finally {
-      setRefreshing(false);
+      setLoadingBalances(false);
     }
   }
 
-  function copyAddress() {
-    if (!address) return;
-
-    // Clipboard support is added through expo-clipboard below.
+  function showTransferNotice() {
     Alert.alert(
-      'Wallet address',
-      address,
+      'Transfers not enabled',
+      'Sending real cryptocurrency is not enabled in this version. Do not deposit funds expecting this feature to work.',
+    );
+  }
+
+  if (loading && !wallet) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <ActivityIndicator size="large" color="#ff6b00" />
+        <Text style={styles.loadingText}>Loading wallet...</Text>
+      </SafeAreaView>
     );
   }
 
   return (
-    <ScrollView style={styles.container}>
-      <Text style={styles.heading}>FLAME CHAIN WALLET</Text>
+    <SafeAreaView style={styles.container}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text style={styles.heading}>FLAME CHAIN WALLET</Text>
+        <Text style={styles.subtitle}>
+          Your wallet information stays on this device.
+        </Text>
 
-      {!address ? (
-        <View>
-          <Text style={styles.description}>
-            Create a new Ethereum wallet or restore an existing wallet.
-          </Text>
-
-          <TouchableOpacity
-            style={styles.primaryButton}
-            onPress={handleCreateWallet}
-            disabled={loading}
-          >
-            <Text style={styles.buttonText}>
-              Create New Wallet
+        {!wallet ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>No wallet found</Text>
+            <Text style={styles.description}>
+              Create an Ethereum wallet to receive and view ETH and Ethereum
+              USDT balances.
             </Text>
-          </TouchableOpacity>
 
-          <Text style={styles.sectionTitle}>Restore wallet</Text>
-
-          <TextInput
-            style={styles.input}
-            placeholder="Enter your 12-word recovery phrase"
-            placeholderTextColor="#999"
-            value={phrase}
-            onChangeText={setPhrase}
-            multiline
-            autoCapitalize="none"
-          />
-
-          <TouchableOpacity
-            style={styles.secondaryButton}
-            onPress={handleImportWallet}
-            disabled={loading}
-          >
-            <Text style={styles.buttonText}>
-              Restore Wallet
-            </Text>
-          </TouchableOpacity>
-        </View>
-      ) : (
-        <View>
-          <Text style={styles.sectionTitle}>Your wallet address</Text>
-
-          <View style={styles.addressBox}>
-            <Text style={styles.addressText}>
-              {address}
-            </Text>
+            <TouchableOpacity
+              style={styles.primaryButton}
+              onPress={handleCreateWallet}
+              disabled={loading}
+            >
+              <Text style={styles.buttonText}>
+                {loading ? 'Creating...' : 'Create wallet'}
+              </Text>
+            </TouchableOpacity>
           </View>
-
-          <TouchableOpacity
-            style={styles.secondaryButton}
-            onPress={copyAddress}
-          >
-            <Text style={styles.buttonText}>Show Address</Text>
-          </TouchableOpacity>
-
-          <Text style={styles.sectionTitle}>Your assets</Text>
-
-          <View style={styles.assetCard}>
-            <Text style={styles.assetName}>Ethereum (ETH)</Text>
-            <Text style={styles.balance}>
-              {balances.eth} ETH
-            </Text>
-          </View>
-
-          <View style={styles.assetCard}>
-            <Text style={styles.assetName}>Tether (USDT)</Text>
-            <Text style={styles.balance}>
-              {balances.usdt} USDT
-            </Text>
-            <Text style={styles.note}>
-              Ethereum network only
-            </Text>
-          </View>
-
-          <TouchableOpacity
-            style={styles.primaryButton}
-            onPress={() => refreshBalances(address)}
-            disabled={refreshing}
-          >
-            {refreshing ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <Text style={styles.buttonText}>Refresh Balances</Text>
-            )}
-          </TouchableOpacity>
-
-          {showPhrase && recoveryPhrase ? (
-            <View style={styles.warningBox}>
-              <Text style={styles.warningTitle}>
-                Your recovery phrase
+        ) : (
+          <>
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Your Ethereum address</Text>
+              <Text selectable style={styles.address}>
+                {wallet.address}
               </Text>
 
-              <Text style={styles.warningText}>
-                Write these words down privately. Do not screenshot,
-                share, or upload them.
+              <Text style={styles.warning}>
+                Only send assets supported by this wallet and network to this
+                address. Sending Bitcoin or XRP here will not work.
               </Text>
+            </View>
 
-              <Text style={styles.phrase}>
-                {recoveryPhrase}
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Your balances</Text>
+
+              {loadingBalances ? (
+                <ActivityIndicator color="#ff6b00" />
+              ) : (
+                <>
+                  <View style={styles.balanceRow}>
+                    <Text style={styles.coinName}>Ethereum (ETH)</Text>
+                    <Text style={styles.balance}>{balances.eth}</Text>
+                  </View>
+
+                  <View style={styles.balanceRow}>
+                    <Text style={styles.coinName}>Tether (USDT)</Text>
+                    <Text style={styles.balance}>{balances.usdt}</Text>
+                  </View>
+                </>
+              )}
+
+              <TouchableOpacity
+                style={styles.secondaryButton}
+                onPress={() => refreshBalances(wallet.address)}
+                disabled={loadingBalances}
+              >
+                <Text style={styles.buttonText}>Refresh balances</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Recovery phrase</Text>
+              <Text style={styles.warning}>
+                Anyone who obtains this phrase may be able to control your
+                wallet. Never share it with anyone, including FLAME CHAIN
+                administrators. Do not take screenshots or store it online.
               </Text>
 
               <TouchableOpacity
                 style={styles.secondaryButton}
-                onPress={() => setShowPhrase(false)}
+                onPress={() => setShowPhrase(!showPhrase)}
               >
                 <Text style={styles.buttonText}>
-                  Hide Recovery Phrase
+                  {showPhrase ? 'Hide recovery phrase' : 'Show recovery phrase'}
                 </Text>
               </TouchableOpacity>
+
+              {showPhrase && (
+                <Text selectable style={styles.phrase}>
+                  {wallet.mnemonic}
+                </Text>
+              )}
             </View>
-          ) : null}
 
-          <View style={styles.notice}>
-            <Text style={styles.noticeText}>
-              Sending crypto is not enabled in this version.
-              Do not deposit funds until wallet recovery, network
-              handling and transaction security have been tested.
-            </Text>
-          </View>
-        </View>
-      )}
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Transfers</Text>
+              <Text style={styles.description}>
+                Sending cryptocurrency is not enabled yet.
+              </Text>
 
-      {loading ? (
-        <ActivityIndicator
-          size="large"
-          color="#ff6a00"
-          style={{ margin: 20 }}
-        />
-      ) : null}
-    </ScrollView>
+              <TouchableOpacity
+                style={styles.disabledButton}
+                onPress={showTransferNotice}
+              >
+                <Text style={styles.buttonText}>Send crypto — unavailable</Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        )}
+
+        <Text style={styles.footer}>
+          FLAME CHAIN does not mine cryptocurrency in the background or
+          generate guaranteed earnings.
+        </Text>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
@@ -271,118 +237,111 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#090909',
+  },
+  content: {
     padding: 18,
+    paddingBottom: 40,
   },
   heading: {
-    color: '#ff6a00',
-    fontSize: 23,
+    color: '#ff6b00',
+    fontSize: 25,
     fontWeight: 'bold',
-    marginBottom: 20,
+    textAlign: 'center',
+    marginBottom: 8,
   },
-  description: {
-    color: '#ddd',
-    marginBottom: 18,
-    lineHeight: 22,
+  subtitle: {
+    color: '#bbbbbb',
+    textAlign: 'center',
+    marginBottom: 22,
   },
-  sectionTitle: {
-    color: '#ff8c00',
-    fontSize: 17,
-    fontWeight: 'bold',
-    marginTop: 22,
-    marginBottom: 10,
-  },
-  primaryButton: {
-    backgroundColor: '#e65300',
-    padding: 15,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginTop: 12,
-  },
-  secondaryButton: {
-    backgroundColor: '#292929',
+  card: {
+    backgroundColor: '#191919',
+    borderColor: '#713000',
     borderWidth: 1,
-    borderColor: '#ff6a00',
-    padding: 14,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginTop: 12,
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 16,
   },
-  buttonText: {
-    color: '#fff',
+  cardTitle: {
+    color: '#ffffff',
+    fontSize: 18,
     fontWeight: 'bold',
-  },
-  input: {
-    backgroundColor: '#202020',
-    color: '#fff',
-    padding: 14,
-    borderRadius: 9,
-    minHeight: 90,
-    textAlignVertical: 'top',
-  },
-  addressBox: {
-    backgroundColor: '#202020',
-    padding: 13,
-    borderRadius: 9,
-  },
-  addressText: {
-    color: '#fff',
-    fontSize: 13,
-  },
-  assetCard: {
-    backgroundColor: '#202020',
-    padding: 17,
-    borderRadius: 10,
     marginBottom: 12,
   },
-  assetName: {
-    color: '#bbb',
+  description: {
+    color: '#cccccc',
+    lineHeight: 21,
+    marginBottom: 14,
+  },
+  address: {
+    color: '#ff9a45',
+    fontSize: 14,
+    lineHeight: 22,
+  },
+  warning: {
+    color: '#ffbd80',
+    fontSize: 13,
+    lineHeight: 20,
+    marginTop: 12,
+  },
+  balanceRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 13,
+    borderBottomColor: '#333333',
+    borderBottomWidth: 1,
+  },
+  coinName: {
+    color: '#ffffff',
     fontSize: 15,
   },
   balance: {
-    color: '#fff',
-    fontSize: 21,
+    color: '#ff9a45',
     fontWeight: 'bold',
-    marginTop: 8,
+    fontSize: 15,
   },
-  note: {
-    color: '#999',
-    fontSize: 12,
-    marginTop: 5,
-  },
-  warningBox: {
-    backgroundColor: '#2b1a0d',
-    borderColor: '#ff6a00',
-    borderWidth: 1,
-    padding: 15,
+  primaryButton: {
+    backgroundColor: '#e85b00',
     borderRadius: 10,
-    marginTop: 22,
+    padding: 15,
+    alignItems: 'center',
   },
-  warningTitle: {
-    color: '#ff9a32',
+  secondaryButton: {
+    backgroundColor: '#713000',
+    borderRadius: 10,
+    padding: 13,
+    alignItems: 'center',
+    marginTop: 15,
+  },
+  disabledButton: {
+    backgroundColor: '#555555',
+    borderRadius: 10,
+    padding: 13,
+    alignItems: 'center',
+    marginTop: 10,
+  },
+  buttonText: {
+    color: '#ffffff',
     fontWeight: 'bold',
-    fontSize: 17,
-  },
-  warningText: {
-    color: '#fff',
-    marginTop: 8,
-    lineHeight: 21,
   },
   phrase: {
-    color: '#fff',
-    fontSize: 17,
-    fontWeight: 'bold',
-    lineHeight: 30,
-    marginTop: 12,
-  },
-  notice: {
+    color: '#ffffff',
     backgroundColor: '#292929',
     padding: 14,
-    borderRadius: 9,
-    marginTop: 22,
-    marginBottom: 35,
+    borderRadius: 8,
+    marginTop: 14,
+    lineHeight: 25,
   },
-  noticeText: {
-    color: '#ffcf9d',
-    lineHeight: 21,
+  loadingText: {
+    color: '#ffffff',
+    textAlign: 'center',
+    marginTop: 12,
+  },
+  footer: {
+    color: '#888888',
+    textAlign: 'center',
+    fontSize: 12,
+    lineHeight: 19,
+    marginTop: 8,
   },
 });
