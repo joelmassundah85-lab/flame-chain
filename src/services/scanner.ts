@@ -1,4 +1,3 @@
-
 export type ScanCoin = 'BTC' | 'ETH' | 'USDT' | 'XRP';
 
 export type ScanResult = {
