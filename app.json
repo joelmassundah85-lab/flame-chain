@@ -1,3 +1,4 @@
+
 {
   "expo": {
     "name": "FLAME CHAIN",
@@ -6,6 +7,9 @@
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "icon": "./assets/icon.png",
+    "plugins": [
+      "expo-secure-store"
+    ],
     "android": {
       "package": "com.flamechain.wallet",
       "versionCode": 1,
