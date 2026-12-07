@@ -1,3 +1,4 @@
+
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -14,6 +15,7 @@ import {
   createWallet,
   getWallet,
   getWalletBalances,
+  getRecoveryPhrase,
   FlameWallet,
   WalletBalances,
 } from '../security/wallet';
@@ -26,8 +28,8 @@ export default function WalletScreen() {
   });
 
   const [loading, setLoading] = useState(false);
-  const [showPhrase, setShowPhrase] = useState(false);
   const [loadingBalances, setLoadingBalances] = useState(false);
+  const [recoveryPhrase, setRecoveryPhrase] = useState<string | null>(null);
 
   useEffect(() => {
     loadExistingWallet();
@@ -55,7 +57,7 @@ export default function WalletScreen() {
   async function handleCreateWallet() {
     Alert.alert(
       'Create FLAME CHAIN wallet',
-      'A new Ethereum wallet and recovery phrase will be created on this device. Keep the phrase private and write it down safely.',
+      'A new Ethereum wallet will be created on this device. You must safely write down its recovery phrase. Anyone with that phrase can control your wallet.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -65,14 +67,17 @@ export default function WalletScreen() {
               setLoading(true);
               const newWallet = await createWallet();
               setWallet(newWallet);
-              setShowPhrase(true);
+              setRecoveryPhrase(null);
               await refreshBalances(newWallet.address);
+
+              Alert.alert(
+                'Wallet created',
+                'Your wallet was created. Open Recovery phrase and write the phrase down somewhere private and secure.',
+              );
             } catch (error) {
               Alert.alert(
                 'Could not create wallet',
-                error instanceof Error
-                  ? error.message
-                  : 'Please try again.',
+                error instanceof Error ? error.message : 'Please try again.',
               );
             } finally {
               setLoading(false);
@@ -100,6 +105,44 @@ export default function WalletScreen() {
     }
   }
 
+  function handleRecoveryPhrase() {
+    if (recoveryPhrase) {
+      setRecoveryPhrase(null);
+      return;
+    }
+
+    Alert.alert(
+      'Protect your recovery phrase',
+      'Only reveal it when nobody can see your screen. Never share it, send it online, or take a screenshot.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reveal phrase',
+          onPress: async () => {
+            try {
+              const phrase = await getRecoveryPhrase();
+
+              if (!phrase) {
+                Alert.alert(
+                  'Phrase unavailable',
+                  'No recovery phrase was found on this device.',
+                );
+                return;
+              }
+
+              setRecoveryPhrase(phrase);
+            } catch {
+              Alert.alert(
+                'Error',
+                'Could not retrieve your recovery phrase.',
+              );
+            }
+          },
+        },
+      ],
+    );
+  }
+
   function showTransferNotice() {
     Alert.alert(
       'Transfers not enabled',
@@ -121,7 +164,7 @@ export default function WalletScreen() {
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.heading}>FLAME CHAIN WALLET</Text>
         <Text style={styles.subtitle}>
-          Your wallet information stays on this device.
+          Your wallet information is stored on this device.
         </Text>
 
         {!wallet ? (
@@ -151,8 +194,8 @@ export default function WalletScreen() {
               </Text>
 
               <Text style={styles.warning}>
-                Only send assets supported by this wallet and network to this
-                address. Sending Bitcoin or XRP here will not work.
+                This wallet currently supports Ethereum ETH and Ethereum
+                network USDT. Do not send Bitcoin or XRP to this address.
               </Text>
             </View>
 
@@ -180,30 +223,32 @@ export default function WalletScreen() {
                 onPress={() => refreshBalances(wallet.address)}
                 disabled={loadingBalances}
               >
-                <Text style={styles.buttonText}>Refresh balances</Text>
+                <Text style={styles.buttonText}>
+                  {loadingBalances ? 'Refreshing...' : 'Refresh balances'}
+                </Text>
               </TouchableOpacity>
             </View>
 
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Recovery phrase</Text>
               <Text style={styles.warning}>
-                Anyone who obtains this phrase may be able to control your
-                wallet. Never share it with anyone, including FLAME CHAIN
-                administrators. Do not take screenshots or store it online.
+                This phrase controls your wallet. Anyone who obtains it may
+                take your funds. FLAME CHAIN administrators will never ask
+                you to share it.
               </Text>
 
               <TouchableOpacity
                 style={styles.secondaryButton}
-                onPress={() => setShowPhrase(!showPhrase)}
+                onPress={handleRecoveryPhrase}
               >
                 <Text style={styles.buttonText}>
-                  {showPhrase ? 'Hide recovery phrase' : 'Show recovery phrase'}
+                  {recoveryPhrase ? 'Hide recovery phrase' : 'Show recovery phrase'}
                 </Text>
               </TouchableOpacity>
 
-              {showPhrase && (
+              {recoveryPhrase && (
                 <Text selectable style={styles.phrase}>
-                  {wallet.mnemonic}
+                  {recoveryPhrase}
                 </Text>
               )}
             </View>
@@ -218,15 +263,17 @@ export default function WalletScreen() {
                 style={styles.disabledButton}
                 onPress={showTransferNotice}
               >
-                <Text style={styles.buttonText}>Send crypto — unavailable</Text>
+                <Text style={styles.buttonText}>
+                  Send crypto — unavailable
+                </Text>
               </TouchableOpacity>
             </View>
           </>
         )}
 
         <Text style={styles.footer}>
-          FLAME CHAIN does not mine cryptocurrency in the background or
-          generate guaranteed earnings.
+          FLAME CHAIN does not display simulated mining earnings or pretend
+          that mining is active when no real mining service is connected.
         </Text>
       </ScrollView>
     </SafeAreaView>
